@@ -1,5 +1,7 @@
 # Issue Bot + Telegram 群机器人
 
+> 📘 **完整部署与排障记录见 [`DEPLOYMENT.md`](DEPLOYMENT.md)**（含从零搭建步骤、密钥清单、本次踩过的 9 个坑）。
+
 一套 GitHub 自动化机器人，部署到新仓库 `by-sczhu/issue-bot`：
 
 | 功能 | 实现 | 触发 |
