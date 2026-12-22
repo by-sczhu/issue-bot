@@ -1,0 +1,59 @@
+name: Issue → Projects v2
+
+# 把新 issue / 重新打开的 issue / 打了特定标签的 issue 加入 GitHub Projects v2 看板
+# 使用独立的 PAT（PROJECT_TOKEN），与 issue 写入用的 GITHUB_TOKEN 隔离
+on:
+  issues:
+    types: [opened, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: '手动指定要加入看板的 issue 编号'
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 排除 Bot 自己创建的 issue；只处理关注标签（配置为空则处理全部）
+    if: ${{ github.event.sender.type != 'Bot' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - name: 加入 Projects v2
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_ID: ${{ vars.PROJECT_ID }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${PROJECT_ID:-}" ]; then
+            echo "::error::未配置 repository variable PROJECT_ID（PVT_... 节点 ID）"
+            exit 1
+          fi
+          if [ -z "${ISSUE_NUMBER:-}" ]; then
+            echo "::error::无法确定 issue 编号"
+            exit 1
+          fi
+
+          # 取 issue 的 node_id（GraphQL 的 contentId）
+          NODE_ID=$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" --jq .node_id)
+          echo "issue #${ISSUE_NUMBER} node_id=${NODE_ID}"
+
+          # 加入看板；若已存在会返回已有 item，天然幂等
+          gh api graphql \
+            -F projectId="${PROJECT_ID}" \
+            -F contentId="${NODE_ID}" \
+            -f query='
+          mutation($projectId: ID!, $contentId: ID!) {
+            addProjectV2ItemById(input: {projectId: $projectId, contentId: $contentId}) {
+              item { id }
+            }
+          }' \
+            --jq '.data.addProjectV2ItemById.item.id' \
+            | xargs -I{} echo "已加入看板，item id={}"

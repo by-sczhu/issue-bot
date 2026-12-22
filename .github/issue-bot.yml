@@ -1,0 +1,65 @@
+# Issue Bot 集中配置
+# 修改本文件即可调整行为，无需改动 workflow；建议通过 PR 评审变更。
+
+# 功能总开关（true/false）
+enabled:
+  welcome: true        # 新 issue 欢迎语
+  labeling: true       # 自动打标签
+  ai_reply: true       # AI 智能答复
+  translation: true    # 中英互译（自动检测源语言）
+
+# 忽略这些作者的 issue / 评论（避免机器人自触发循环）
+ignore_authors:
+  - dependabot[bot]
+  - github-actions[bot]
+  - issue-bot[bot]
+
+# 标签白名单：AI 只能从这些标签里选，不会新建标签
+# 需先在仓库里创建好这些标签，否则打标签步骤会跳过不存在的标签
+allowed_labels:
+  - bug
+  - enhancement
+  - documentation
+  - question
+  - help wanted
+  - wontfix
+  - duplicate
+
+# 关键词硬规则：命中即打对应标签（大小写不敏感，匹配标题+正文）
+# 优先级高于 AI 分类；命中后不再让 AI 重复打同类标签
+label_rules:
+  bug: [报错, 异常, crash, 崩溃, 无法启动, error, bug, 失败, 故障]
+  enhancement: [建议, 功能请求, feature, request, 希望支持, 增加]
+  documentation: [文档, readme, docs, 说明, 拼写]
+  question: [问, 如何, 怎么, why, how, 疑问, ?]
+
+# 欢迎语模板（仅 issues.opened 时发一次）
+welcome_message: |
+  👋 感谢提 issue！我已收到你的反馈。
+
+  你可以：
+  - 在评论里输入 `/ask <问题>` 向 AI 助手提问
+  - 输入 `/translate <文本>` 进行中英互译（也会自动检测正文语言翻译）
+
+  我会自动为你打标签并尝试给出初步答复。维护者会尽快跟进。
+
+# AI 系统提示词（要求只输出 JSON，不要输出多余文字）
+system_prompt: |
+  You MUST output ONLY a single JSON object, with no prose, no markdown fences, no explanation.
+  Format exactly: {"labels":["标签1"],"reply":"中文答复","translation":"译文"}
+  You are an issue assistant for an open-source repo. Analyze the issue content:
+  - labels: choose at most 2 most relevant from the allowed labels given by the user; empty array if unsure. Never invent labels.
+  - reply: a polite, concise, helpful Chinese preliminary reply (under 300 chars); empty string if not suitable.
+  - translation: translate the title and body into the other language (Chinese input -> English, otherwise -> Chinese); empty string if not needed.
+  Output the JSON object now.
+
+# 翻译触发方式
+translation:
+  auto_on_open: true      # 新 issue 自动翻译
+  auto_on_edit: true      # 编辑正文后重新翻译（正文 hash 变化才触发）
+  command: /translate     # 评论触发指令
+
+# AI 答复触发方式
+ai_reply:
+  auto_on_open: true      # 新 issue 自动答复
+  command: /ask           # 评论触发指令

@@ -1,0 +1,12 @@
+name = "issue-bot-telegram"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 注意：所有密钥（BOT_TOKEN / WEBHOOK_SECRET / WORKER_SECRET / AI_API_KEY / ALLOWED_CHAT_IDS）
+# 均通过 `wrangler secret put <名称>` 注入，绝不写入本文件。
+#
+# 可选：自定义域名（国内访问 workers.dev 不稳定时可绑定）
+# routes = [
+#   { pattern = "tgbot.example.com", custom_domain = true }
+# ]

@@ -1,0 +1,114 @@
+name: Issue Bot
+
+# 事件驱动：欢迎语 / 自动打标签 / AI 智能答复 / 中英互译
+# AI 后端：OpenRouter 免费模型（OpenAI 兼容端点），只需一个免费 API key（secret AI_API_KEY）
+# 流程：① 准备（欢迎/关键词标签/生成 prompt + 调 AI）→ ② 应用结果（打标签/评论/翻译）
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: '手动指定要处理的 issue 编号'
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-bot-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 排除 Bot 自己造成的事件；评论事件仅处理 /ask 与 /translate 指令，且排除 PR
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'issues' ||
+      (github.event_name == 'issue_comment' &&
+       !github.event.issue.pull_request &&
+       github.event.sender.type != 'Bot' &&
+       (startsWith(github.event.comment.body, '/ask') ||
+        startsWith(github.event.comment.body, '/translate')))
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 读取集中配置（js-yaml 缺失时用内置简易解析兜底）
+      - name: 读取集中配置
+        id: config
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const cfgPath = '.github/issue-bot.yml';
+            if (!fs.existsSync(cfgPath)) { core.setFailed('缺少 .github/issue-bot.yml'); return; }
+            const raw = fs.readFileSync(cfgPath, 'utf8');
+            let cfg;
+            try { cfg = require('js-yaml').load(raw) || {}; }
+            catch (e) {
+              core.warning(`js-yaml 不可用，使用简易解析：${e.message}`);
+              cfg = { enabled:{}, label_rules:{}, allowed_labels:[], ignore_authors:[] };
+              let section='';
+              for (const line of raw.split(/\r?\n/)) {
+                if (/^\s*#/.test(line)||!line.trim()) continue;
+                const top=line.match(/^([a-z_]+):\s*$/); if(top){section=top[1];continue;}
+                const kv=line.match(/^\s{2}([a-z_]+):\s*(true|false)\s*(?:#.*)?$/);
+                if(kv&&section==='enabled'){cfg.enabled[kv[1]]=kv[2]==='true';continue;}
+                if(section==='allowed_labels'||section==='ignore_authors'){const m=line.match(/^\s*-\s*(.+)$/);if(m)cfg[section].push(m[1].trim());}
+                if(section==='label_rules'){const r=line.match(/^\s{2}([a-z_]+):\s*\[(.+)\]\s*$/);if(r)cfg.label_rules[r[1]]=r[2].split(',').map(s=>s.trim());}
+              }
+            }
+            // 翻译/答复子配置也导出（简易解析兜底）
+            const trans = raw.match(/translation:\s*\n((?:\s{2}.*\n)*)/);
+            const reply = raw.match(/ai_reply:\s*\n((?:\s{2}.*\n)*)/);
+            const parseBool = (block,key,def)=>{const m=block&&new RegExp(key+':\\s*(true|false)').exec(block);return m?m[1]==='true':def;};
+            const parseCmd = (block,key,def)=>{const m=block&&new RegExp(key+':\\s*([^\\s#]+)').exec(block);return m?m[1]:def;};
+            cfg.translation = cfg.translation || { auto_on_open: parseBool(trans&&trans[1],'auto_on_open',true), auto_on_edit: parseBool(trans&&trans[1],'auto_on_edit',true), command: parseCmd(trans&&trans[1],'command','/translate') };
+            cfg.ai_reply = cfg.ai_reply || { auto_on_open: parseBool(reply&&reply[1],'auto_on_open',true), command: parseCmd(reply&&reply[1],'command','/ask') };
+            core.setOutput('config', JSON.stringify(cfg));
+
+      # ① 准备 + AI 调用：欢迎语、关键词标签、生成 prompt、调 OpenRouter
+      - name: 准备与 AI 推理
+        id: prep
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BOT_CONFIG: ${{ steps.config.outputs.config }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_API_BASE: ${{ vars.AI_API_BASE }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+        with:
+          script: |
+            const prep = require('./scripts/issue-prep.js');
+            await prep({ github, context, core });
+
+      # ② 应用阶段：防御性解析 AI 输出，做 AI 标签 / 答复 / 翻译（幂等）
+      - name: 应用 AI 结果（标签/答复/翻译）
+        if: ${{ steps.prep.outputs.need_ai == 'true' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          AI_RESPONSE: ${{ steps.prep.outputs.ai_response }}
+          PREP_JSON: ${{ steps.prep.outputs.prep_json }}
+        with:
+          script: |
+            const apply = require('./scripts/issue-apply.js');
+            await apply({ github, context, core });
+
+      - name: 推送事件到 Telegram 群（可选）
+        if: ${{ vars.TELEGRAM_WORKER_URL != '' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TELEGRAM_WORKER_URL: ${{ vars.TELEGRAM_WORKER_URL }}
+          TELEGRAM_WORKER_SECRET: ${{ secrets.TELEGRAM_WORKER_SECRET }}
+        with:
+          script: |
+            const notify = require('./scripts/notify-telegram.js');
+            await notify({ github, context, core });
